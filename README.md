@@ -16,13 +16,15 @@ It works in cloud sessions and local ones. On a computer without the widget,
 the band asks Anthropic itself for the plan, monthly usage and credit balance.
 
 **Cloud sessions** can't read your computer, and Anthropic doesn't give a cloud
-session those figures. To get them there, link your cloud sessions to the
-widget once: in the widget's menu choose **Link Cloud Sessions…**, which copies
-a line like `CF_USAGE_LINK=...`; paste it into your cloud environment's
-environment variables on claude.ai/code, then start a new session. The widget
-then sends the band's figures to the CF Ninjas relay every few minutes, and the
-band reads them back with that code. For a single session, type
-`/usage-band link <code>` instead.
+session those figures. So the widget sends the band's figures to the CF Ninjas
+relay every few minutes, and the band reads them back with a link code. Ticking
+**Show usage band in Claude Code** sets that code up for you: the widget adds
+`CF_USAGE_LINK` to each of your cloud environments on claude.ai, and where an
+environment's network access is limited, adds the relay to its allowed hosts.
+It checks again each time it starts, so new environments get linked too.
+**Link Cloud Sessions…** in its menu does it on demand. If that can't be done
+automatically, the widget shows the steps to do it by hand. For a single
+session, type `/usage-band link <code>`.
 
 Type `/usage-band` to see where each figure came from.
 
