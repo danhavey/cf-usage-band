@@ -52,7 +52,7 @@ const WARN_BEFORE = 5 * 60 * 1000
 const CREDITS_MAX_AGE = 30 * 60 * 1000
 
 // The widget's data folder keeps its first name (main.js INTERNAL_NAME),
-// though the app is now called CF Ninjas Usage Widget.
+// though the app is now called Claude Usage Monitor.
 const STORE_DIR = 'CF Ninjas AI Usage Widget'
 
 const money = (n: number, currency?: string | null) =>
