@@ -9,7 +9,7 @@ A band above the Claude Code prompt box:
 - **Prompt cache**: warm with minutes left, or cold, and a warning five minutes
   before it goes cold.
 - **Plan limits**: 5-hour and weekly usage ("no 5h limit" on Ultra).
-- **With the CF Ninjas AI Usage Widget on the same computer**: the plan name,
+- **With the CF Ninjas Usage Widget on the same computer**: the plan name,
   monthly usage against its limit, and the usage-credit balance.
 
 It works in cloud sessions and local ones. On a computer without the widget,
@@ -30,7 +30,7 @@ Type `/usage-band` to see where each figure came from.
 
 ## Install
 
-The easiest way: in the CF Ninjas AI Usage Widget's menu, tick
+The easiest way: in the CF Ninjas Usage Widget's menu, tick
 **Show usage band in Claude Code**. It adds the band to your claude.ai account,
 and it appears in every new Claude Code session on that account.
 
