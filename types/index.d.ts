@@ -31,7 +31,11 @@ export type DirectFigures = {
   balanceDollars: number | null
   /** ISO code of the amounts; null means dollars. */
   currency: string | null
-  /** When the last request came back, $.clock.now() ms; 0 never. */
+  /** Ultra and the like: no 5-hour limit (from the relay). */
+  noFiveHour?: boolean
+  /** Where the figures came from: the cloud relay or Anthropic's API. */
+  source?: 'relay' | 'api' | null
+  /** When the figures were fetched, epoch ms ($.clock.now()); 0 never. */
   fetchedAt: number
   /** One line per request, for /usage-band: what came back. */
   report: string[]

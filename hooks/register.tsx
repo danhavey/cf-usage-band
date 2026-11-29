@@ -26,6 +26,14 @@ import type { CacheInfo, DirectFigures, WidgetCredits } from '../types'
 // full band too. Where the widget is on this computer and fresh, its figures
 // win. /usage-band says where each figure came from.
 //
+// That works on a computer. In a cloud session Anthropic refuses the
+// session's sign-in for these (HTTP 403: it may run models, not read the plan
+// or billing), so there the figures come through the CF Ninjas relay instead
+// (fetchRelay): the widget on the person's computer sends them to the Worker
+// every few minutes, and the band reads them back with the link code the
+// widget made, from the cloud environment's CF_USAGE_LINK variable or from
+// /usage-band link <code>. The code goes in a header, never a URL.
+//
 // No cost estimates: everyone using it is on a subscription, where list-price
 // dollars for tokens would only confuse.
 
@@ -53,6 +61,13 @@ const money = (n: number, currency?: string | null) =>
 const API = 'https://api.anthropic.com'
 const DIRECT_EVERY = 5 * 60 * 1000
 const OAUTH_HEADERS = { 'anthropic-beta': 'oauth-2025-04-20', 'Content-Type': 'application/json' }
+
+// The CF Ninjas relay (worker/src/index.js). The workers.dev name: the custom
+// domain challenges non-browser clients.
+const RELAY = 'https://cfninjas-usage-app-download.dan4277.workers.dev/relay/v1'
+const LINK_ENV = 'CF_USAGE_LINK'
+const LINK_KEY = 'link'
+const CODE_RE = /^[a-z2-7]{32}$/
 
 
 // The widget's store.json: %APPDATA% on Windows, Application Support on a Mac.
@@ -137,9 +152,7 @@ const cents = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v /
 // Asks Anthropic for the plan, the month's usage against its limit, and the
 // credit balance. A request that fails keeps what `prev` had for its figures.
 async function fetchDirect($: EngineInterface, prev: DirectFigures | null): Promise<DirectFigures> {
-  const out: DirectFigures = prev
-    ? { ...prev, report: [] }
-    : { plan: null, usedDollars: null, limitDollars: null, balanceDollars: null, currency: null, fetchedAt: 0, report: [] }
+  const out: DirectFigures = prev ? { ...prev, report: [] } : blank()
   let handle: string | null = null
   try {
     const a = await $.session.authorize()
@@ -186,6 +199,86 @@ async function fetchDirect($: EngineInterface, prev: DirectFigures | null): Prom
   return out
 }
 
+const blank = (): DirectFigures => ({
+  plan: null, usedDollars: null, limitDollars: null, balanceDollars: null, currency: null,
+  noFiveHour: false, source: null, fetchedAt: 0, report: [],
+})
+
+// The link code: the cloud environment's variable, else one given to this
+// session with /usage-band link. Never shown in full.
+async function linkCode($: EngineInterface): Promise<{ code: string; from: string } | null> {
+  const env = String((await $.env.get('CF_USAGE_LINK')) ?? '').trim().toLowerCase()
+  if (CODE_RE.test(env)) return { code: env, from: LINK_ENV }
+  const saved = await $.store.get(LINK_KEY)
+  if (typeof saved === 'string' && CODE_RE.test(saved)) return { code: saved, from: '/usage-band link' }
+  return null
+}
+
+const numOrNull = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null)
+
+// The widget's figures, back from the relay. Null with a reason when there
+// are none to use.
+async function fetchRelay($: EngineInterface, out: DirectFigures): Promise<boolean> {
+  const link = await linkCode($)
+  if (!link) {
+    out.report.push("cloud link: none (in the widget's menu, choose Link Cloud Sessions…)")
+    return false
+  }
+  const shown = `${link.code.slice(0, 4)}…, from ${link.from}`
+  try {
+    const r = await $.http.fetch(RELAY, { method: 'GET', headers: { Authorization: `Bearer ${link.code}` } })
+    if (r.status === 404) {
+      out.report.push(`cloud link: ${shown}; no figures yet (is the widget running with the band ticked?)`)
+      return false
+    }
+    if (!r.ok) {
+      out.report.push(`cloud link: ${shown}; relay answered HTTP ${r.status}`)
+      return false
+    }
+    const x = JSON.parse(r.text)
+    const at = numOrNull(x && x.fetchedAt)
+    if (!at) {
+      out.report.push(`cloud link: ${shown}; the relay's answer had no time`)
+      return false
+    }
+    out.plan = typeof x.plan === 'string' && x.plan ? x.plan : null
+    out.noFiveHour = x.noFiveHour === true
+    out.usedDollars = numOrNull(x.usedDollars)
+    out.limitDollars = numOrNull(x.limitDollars)
+    out.balanceDollars = numOrNull(x.balanceDollars)
+    out.currency = typeof x.currency === 'string' ? x.currency : null
+    out.fetchedAt = at
+    out.source = 'relay'
+    const age = Math.round(((await $.clock.now()) - at) / 60000)
+    out.report.push(
+      `cloud link: ${shown}; figures from the widget ${age <= 0 ? 'just now' : `${age} min ago`}` +
+        (age * 60000 > CREDITS_MAX_AGE ? ' (too old to show: is the computer with the widget awake?)' : ''),
+    )
+    if (out.plan) out.report.push(`plan: ${out.plan}`)
+    if (out.usedDollars !== null && out.limitDollars !== null) {
+      out.report.push(`monthly usage: ${money(out.usedDollars, out.currency)} of ${money(out.limitDollars, out.currency)}`)
+    }
+    if (out.balanceDollars !== null) out.report.push(`credit balance: ${money(out.balanceDollars, out.currency)}`)
+    return true
+  } catch (err) {
+    out.report.push(
+      `cloud link: ${shown}; couldn't reach the relay (${String((err as Error)?.message ?? err).slice(0, 120)}). ` +
+        "If the cloud environment's network access is limited, allow cfninjas-usage-app-download.dan4277.workers.dev",
+    )
+    return false
+  }
+}
+
+// The relay first where there's a link code; Anthropic's API otherwise, or
+// when the relay has nothing.
+async function fetchFigures($: EngineInterface, prev: DirectFigures | null): Promise<DirectFigures> {
+  const viaRelay = blank()
+  if (await fetchRelay($, viaRelay)) return viaRelay
+  const d = await fetchDirect($, prev && prev.source === 'api' ? prev : null)
+  if (d.fetchedAt) d.source = 'api'
+  return { ...d, report: [...viaRelay.report, ...d.report] }
+}
+
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     await update($, credits, () => null)
@@ -205,11 +298,14 @@ export const register: Register = on => {
       if (cr && !cr.isBandOn) return
       if (cr && cr.hasWidget && now - cr.fetchedAt <= CREDITS_MAX_AGE && cr.plan) return
       lastDirect = now
-      const d = await fetchDirect($, await read($, direct))
+      const d = await fetchFigures($, await read($, direct))
       await update($, direct, () => d)
     }
     void refreshDirect()
-    await $.command.register({ name: 'usage-band', description: "Show where the usage band's figures come from" })
+    await $.command.register({
+      name: 'usage-band',
+      description: "Show where the usage band's figures come from; link <code> to link this session to the widget",
+    })
 
     $.clock.every(30_000, async () => {
       void refreshDirect()
@@ -231,9 +327,19 @@ export const register: Register = on => {
     return next(e)
   })
 
-  on('command.run', { command: 'usage-band' }, async $ => {
+  on('command.run', { command: 'usage-band' }, async ($, e) => {
+    const [verb, arg] = String(e.args ?? '').trim().split(/\s+/)
+    if (verb === 'link') {
+      const code = String(arg ?? '').trim().toLowerCase()
+      if (!CODE_RE.test(code)) {
+        return { text: "That isn't a link code. In the widget's menu choose Link Cloud Sessions… and copy the code after CF_USAGE_LINK=." }
+      }
+      await $.store.set(LINK_KEY, code)
+    } else if (verb === 'unlink') {
+      await $.store.delete(LINK_KEY)
+    }
     const cr = await read($, credits)
-    const d = await fetchDirect($, await read($, direct))
+    const d = await fetchFigures($, await read($, direct))
     await update($, direct, () => d)
     const widget = !cr || !cr.hasWidget
       ? 'widget: not on this computer'
@@ -296,7 +402,7 @@ export const register: Register = on => {
       plan,
       fh !== undefined
         ? `5h ${Math.round(fh)}%`
-        : cr.noFiveHour || plan === 'Ultra' || (!cr.hasWidget && wk !== undefined)
+        : cr.noFiveHour || d?.noFiveHour || plan === 'Ultra' || (!cr.hasWidget && wk !== undefined)
           ? 'no 5h limit' // without the widget: a weekly reading and no 5-hour one
           : null,
       wk !== undefined ? `week ${Math.round(wk)}%` : null,

@@ -12,9 +12,18 @@ A band above the Claude Code prompt box:
 - **With the CF Ninjas AI Usage Widget on the same computer**: the plan name,
   monthly usage against its limit, and the usage-credit balance.
 
-It works in cloud sessions and local ones. Where the widget isn't on the
-computer (a cloud session, say), the band asks Anthropic itself for the plan,
-monthly usage and credit balance, the same figures Claude Code's /usage shows.
+It works in cloud sessions and local ones. On a computer without the widget,
+the band asks Anthropic itself for the plan, monthly usage and credit balance.
+
+**Cloud sessions** can't read your computer, and Anthropic doesn't give a cloud
+session those figures. To get them there, link your cloud sessions to the
+widget once: in the widget's menu choose **Link Cloud Sessions…**, which copies
+a line like `CF_USAGE_LINK=...`; paste it into your cloud environment's
+environment variables on claude.ai/code, then start a new session. The widget
+then sends the band's figures to the CF Ninjas relay every few minutes, and the
+band reads them back with that code. For a single session, type
+`/usage-band link <code>` instead.
+
 Type `/usage-band` to see where each figure came from.
 
 ## Install
@@ -26,10 +35,14 @@ and it appears in every new Claude Code session on that account.
 By hand: at claude.ai/customize/plugins choose **Add → Add marketplace**, enter
 `danhavey/cf-usage-band`, install **cf-usage-band**, then start a new session.
 
-Its only network requests go to Anthropic (api.anthropic.com), signed in as
-the session already is: Claude Code adds the sign-in itself, and the band never
-sees it. With the widget on the same computer and up to date, it reads the
-widget's saved figures instead.
+Its network requests go to Anthropic (api.anthropic.com), signed in as the
+session already is: Claude Code adds the sign-in itself, and the band never
+sees it; and, once linked, to the CF Ninjas relay
+(cfninjas-usage-app-download.dan4277.workers.dev) with the link code only. The
+relay keeps a plan name, a few dollar amounts and a time, filed under a hash of
+the code, and deletes them after 30 days unused. If your cloud environment's
+network access is limited, allow that host. With the widget on the same
+computer and up to date, the band reads the widget's saved figures instead.
 
 This repository is published from the widget's source; changes made here are
 overwritten.
