@@ -47,6 +47,8 @@ const direct = atom({ plugin: 'cf-usage-band', key: 'direct' } as const, null)
 const HOUR = 60 * 60 * 1000
 const FIVE_MIN = 5 * 60 * 1000
 const WARN_BEFORE = 5 * 60 * 1000
+// A cold cache on a chat this big makes the next message expensive: say so.
+const BIG_CONTEXT = 150_000
 // The widget polls every few minutes; older than this and the figures are
 // not shown rather than shown stale.
 const CREDITS_MAX_AGE = 30 * 60 * 1000
@@ -320,9 +322,13 @@ export const register: Register = on => {
       // One warning per cache refresh, in the last five minutes.
       if (left > 0 && left <= WARN_BEFORE && (await read($, warnedAt)) !== c.at) {
         await update($, warnedAt, () => c.at)
+        const tokens = (await $.session.usage()).context.tokens ?? 0
         $.ui.toast(
           `Prompt cache goes cold in ${Math.ceil(left / 60000)} min. ` +
-            'After that, your next message re-reads the whole conversation and uses more of your limit; a short message now keeps it warm.',
+            'After that, your next message re-reads the whole conversation and uses more of your limit; a short message now keeps it warm.' +
+            (tokens >= BIG_CONTEXT
+              ? ` This chat holds about ${Math.round(tokens / 1000)}k tokens: if you are stepping away, run /end (or a handoff) and start fresh instead.`
+              : ''),
         )
       }
     })
@@ -387,9 +393,13 @@ export const register: Register = on => {
       const left = c.at + c.ttlMs - now
       const mins = Math.max(0, Math.ceil(left / 60000))
       const color = left <= 0 ? 'error' : left <= WARN_BEFORE ? 'warning' : 'success'
+      const tokens = usage.context.tokens ?? 0
+      const cold = tokens >= BIG_CONTEXT
+        ? `○ cache cold · next message re-reads ${Math.round(tokens / 1000)}k`
+        : '○ cache cold'
       parts.push(
         <Text key="cache" color={color}>
-          {left > 0 ? `● cache warm ${mins}m` : '○ cache cold'}
+          {left > 0 ? `● cache warm ${mins}m` : cold}
         </Text>,
       )
     }

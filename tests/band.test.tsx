@@ -28,7 +28,7 @@ const RELAYED = { plan: 'Max', noFiveHour: false, usedDollars: 7.5, limitDollars
 // `link` puts a code in CF_USAGE_LINK; `relay` is what the relay answers.
 function engine(
   on: any,
-  opts: { auth?: boolean; failing?: string[]; link?: string; relay?: object | number | 'unreachable' } = {},
+  opts: { auth?: boolean; failing?: string[]; link?: string; relay?: object | number | 'unreachable'; now?: () => number; tokens?: number } = {},
 ) {
   const seen: { url: string; auth?: string; authorization?: string }[] = []
   const store = new Map<string, unknown>()
@@ -39,7 +39,7 @@ function engine(
     value: e.name === 'HOME' ? '/home/x' : e.name === 'CF_USAGE_LINK' ? opts.link : undefined,
   }))
   on('fs.exists', () => ({ value: false }))
-  on('clock.now', () => ({ value: 1_000_000 }))
+  on('clock.now', () => ({ value: opts.now ? opts.now() : 1_000_000 }))
   on('clock.every', () => ({ value: undefined }))
   on('command.register', () => ({ value: { command: 'usage-band' } }))
   on('session.start', (_: unknown, e: { cwd: string }) => ({ cwd: e.cwd }))
@@ -47,7 +47,7 @@ function engine(
   on('session.usage', () => ({
     value: {
       startedAt: 0,
-      context: { window: 200000 },
+      context: { window: 1000000, tokens: opts.tokens },
       rateLimits: [
         { kind: 'five_hour', percentUsed: 6, source: 'api' },
         { kind: 'seven_day', percentUsed: 1, source: 'api' },
@@ -160,5 +160,29 @@ test('stale relay figures are not drawn', async ($, on) => {
   expect(out.text).toContain('too old to show')
   const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
   expect(await ui.find({ type: 'Text', text: /monthly usage/ })).toBeFalsy()
+  await ui.unmount()
+})
+
+test('a cold cache on a big chat says how much the next message re-reads', async ($, on) => {
+  let now = 1_000_000
+  engine(on, { auth: false, now: () => now, tokens: 312_400 })
+  on('turn.complete', () => ({ text: '', usage: { ephemeral_1h_input_tokens: 10 } }))
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await $.turn.complete({ answer: '', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' })
+  now += 2 * 60 * 60 * 1000 // two hours idle: past the hour cache
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: /cache cold · next message re-reads 312k/ })).toBeTruthy()
+  await ui.unmount()
+})
+
+test('a cold cache on a small chat stays a plain cold mark', async ($, on) => {
+  let now = 1_000_000
+  engine(on, { auth: false, now: () => now, tokens: 40_000 })
+  on('turn.complete', () => ({ text: '', usage: { ephemeral_1h_input_tokens: 10 } }))
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await $.turn.complete({ answer: '', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' })
+  now += 2 * 60 * 60 * 1000
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: /^○ cache cold$/ })).toBeTruthy()
   await ui.unmount()
 })
