@@ -7,7 +7,8 @@ A band above the Claude Code prompt box:
 ```
 
 - **Prompt cache**: warm with minutes left, or cold, and a warning five minutes
-  before it goes cold.
+  before it goes cold. On a chat over 150k tokens it also says how much the
+  next message will re-read.
 - **Plan limits**: 5-hour and weekly usage ("no 5h limit" on Ultra).
 - **With the Claude Usage Monitor on the same computer**: the plan name,
   monthly usage against its limit, and the usage-credit balance.
