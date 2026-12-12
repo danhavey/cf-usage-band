@@ -43,6 +43,6 @@ export type DirectFigures = {
 
 declare module 'claude-code' {
   interface PluginState {
-    'cf-usage-band': { cache: CacheInfo | null; warnedAt: number; tick: number; credits: WidgetCredits | null; direct: DirectFigures | null }
+    'cf-usage-band': { cache: CacheInfo | null; warnedAt: number; tick: number; credits: WidgetCredits | null; direct: DirectFigures | null; stopNoticed: string; stopOverride: boolean }
   }
 }

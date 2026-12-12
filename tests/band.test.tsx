@@ -28,7 +28,7 @@ const RELAYED = { plan: 'Max', noFiveHour: false, usedDollars: 7.5, limitDollars
 // `link` puts a code in CF_USAGE_LINK; `relay` is what the relay answers.
 function engine(
   on: any,
-  opts: { auth?: boolean; failing?: string[]; link?: string; relay?: object | number | 'unreachable'; now?: () => number; tokens?: number } = {},
+  opts: { auth?: boolean; failing?: string[]; link?: string; relay?: object | number | 'unreachable'; now?: () => number; tokens?: number; limits?: () => { kind: string; percentUsed: number; resetsAt?: string }[] } = {},
 ) {
   const seen: { url: string; auth?: string; authorization?: string }[] = []
   const store = new Map<string, unknown>()
@@ -48,7 +48,7 @@ function engine(
     value: {
       startedAt: 0,
       context: { window: 1000000, tokens: opts.tokens },
-      rateLimits: [
+      rateLimits: opts.limits ? opts.limits() : [
         { kind: 'five_hour', percentUsed: 6, source: 'api' },
         { kind: 'seven_day', percentUsed: 1, source: 'api' },
       ],
@@ -185,4 +185,59 @@ test('a cold cache on a small chat stays a plain cold mark', async ($, on) => {
   const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
   expect(await ui.find({ type: 'Text', text: /^○ cache cold$/ })).toBeTruthy()
   await ui.unmount()
+})
+
+// The 98% hard stop.
+function limitsAt(fiveHour: number, week: number) {
+  return () => [
+    { kind: 'five_hour', percentUsed: fiveHour, resetsAt: '2026-12-12T20:00:00Z' },
+    { kind: 'seven_day', percentUsed: week, resetsAt: '2026-12-15T20:00:00Z' },
+  ]
+}
+
+test('under 98% tool calls run as usual', async ($, on) => {
+  engine(on, { auth: false, limits: limitsAt(97.9, 50) })
+  on('tool.call', () => ({ result: 'ran' }))
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  const r = await $.tool.call({ tool: 'Bash', command: 'ls' })
+  expect(r.deny).toBeUndefined()
+  await $.command.run({ command: 'usage-band', args: '' }) // let the start-up fetch settle
+})
+
+test('at 98% of either limit every tool call is refused, except telling Dan', async ($, on) => {
+  let five = 98
+  let week = 10
+  engine(on, { auth: false, limits: () => limitsAt(five, week)() })
+  on('tool.call', () => ({ result: 'ran' }))
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  const r = await $.tool.call({ tool: 'Bash', command: 'ls' })
+  expect(r.deny).toContain('Usage hard stop: the 5-hour limit at 98%')
+  expect(r.deny).toContain('ask what to do')
+  const tell = await $.tool.call({ tool: 'mcp__hearthbot__post_message', text: 'stopped' } as never)
+  expect(tell.deny).toBeUndefined()
+  five = 40
+  week = 99
+  const w = await $.tool.call({ tool: 'Read', file_path: '/x' })
+  expect(w.deny).toContain('weekly limit at 99%')
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: /STOPPED at 98%/ })).toBeTruthy()
+  await ui.unmount()
+})
+
+test('resume carries on until the window resets, then the stop is armed again', async ($, on) => {
+  let five = 99
+  engine(on, { auth: false, limits: () => limitsAt(five, 10)() })
+  on('tool.call', () => ({ result: 'ran' }))
+  on('prompt.submit', (_: unknown, e: { text: string }) => ({ text: e.text }))
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  expect((await $.tool.call({ tool: 'Bash', command: 'ls' })).deny).toBeTruthy()
+  await $.prompt.submit({ text: 'ok, resume past 98 for this one' } as never)
+  expect((await $.tool.call({ tool: 'Bash', command: 'ls' })).deny).toBeUndefined()
+  five = 3 // the window reset
+  expect((await $.tool.call({ tool: 'Bash', command: 'ls' })).deny).toBeUndefined()
+  five = 98.5
+  expect((await $.tool.call({ tool: 'Bash', command: 'ls' })).deny).toBeTruthy()
+  const out = await $.command.run({ command: 'usage-band', args: 'resume' })
+  expect(out.text).toContain('carrying on past the 98% stop')
+  expect((await $.tool.call({ tool: 'Bash', command: 'ls' })).deny).toBeUndefined()
 })
