@@ -10,6 +10,11 @@ A band above the Claude Code prompt box:
   before it goes cold. On a chat over 150k tokens it also says how much the
   next message will re-read.
 - **Plan limits**: 5-hour and weekly usage ("no 5h limit" on Ultra).
+- **Hard stop at 98%**: at 98% of the 5-hour or weekly limit the band refuses
+  every tool call, so Claude stops the work, tells you and asks what to do. Type
+  `resume past 98` (or `/usage-band resume`) to carry on until the limit resets.
+  It applies in Claude Code sessions (local, cloud and project threads), not in
+  claude.ai chat.
 - **With the Claude Usage Monitor on the same computer**: the plan name,
   monthly usage against its limit, and the usage-credit balance.
 

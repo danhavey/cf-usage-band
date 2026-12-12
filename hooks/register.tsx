@@ -43,6 +43,40 @@ const warnedAt = atom({ plugin: 'cf-usage-band', key: 'warnedAt' } as const, 0)
 const tick = atom({ plugin: 'cf-usage-band', key: 'tick' } as const, 0)
 const credits = atom({ plugin: 'cf-usage-band', key: 'credits' } as const, null)
 const direct = atom({ plugin: 'cf-usage-band', key: 'direct' } as const, null)
+// The 98% hard stop (Dan, 2026-12-12): the stop message last toasted, and
+// whether this session was told to carry on past it until the window resets.
+const stopNoticed = atom({ plugin: 'cf-usage-band', key: 'stopNoticed' } as const, '')
+const stopOverride = atom({ plugin: 'cf-usage-band', key: 'stopOverride' } as const, false)
+
+// Hard stop: at this share of the 5-hour or weekly limit every tool call is
+// refused, so the work stops and Claude tells the person and asks what to do.
+// Claude's own warning comes at 90%; this is the stop just short of the wall.
+export const STOP_AT = 98
+// Still allowed while stopped: telling the person (project threads reply
+// through hearthbot, a push notification on a computer).
+const ALLOWED_WHEN_STOPPED = /^(mcp__hearthbot__|PushNotification$)/
+// Typed by the person (Code prompt or a project thread message): carry on
+// past the stop until the window resets.
+const RESUME_PHRASE = /\bresume past 98\b/i
+
+type Limit = { kind: string; percentUsed: number; resetsAt?: string }
+const LIMIT_NAMES: Record<string, string> = { five_hour: '5-hour', seven_day: 'weekly' }
+
+/** The 5-hour or weekly windows at or past STOP_AT, if any. */
+export function limitsHit(rateLimits: readonly Limit[]): Limit[] {
+  return rateLimits.filter(r => (r.kind === 'five_hour' || r.kind === 'seven_day') && r.percentUsed >= STOP_AT)
+}
+
+function stopMessage(hit: Limit[]): string {
+  const which = hit
+    .map(r => `${LIMIT_NAMES[r.kind] ?? r.kind} limit at ${Math.round(r.percentUsed)}%` + (r.resetsAt ? ` (resets ${new Date(r.resetsAt).toLocaleString()})` : ''))
+    .join(' and ')
+  return (
+    `Usage hard stop: the ${which}. ` +
+    'Stop the current work now: do not retry or work around this. Tell Dan you stopped at 98%, say what was done and what is left, and ask what to do. ' +
+    'Dan can type "resume past 98" (or /usage-band resume) to carry on until the window resets.'
+  )
+}
 
 const HOUR = 60 * 60 * 1000
 const FIVE_MIN = 5 * 60 * 1000
@@ -308,7 +342,7 @@ export const register: Register = on => {
     void refreshDirect()
     await $.command.register({
       name: 'usage-band',
-      description: "Show where the usage band's figures come from; link <code> to link this session to the widget",
+      description: "Show where the usage band's figures come from; link <code> to link this session to the widget; resume to carry on past the 98% stop",
     })
 
     $.clock.every(30_000, async () => {
@@ -335,8 +369,35 @@ export const register: Register = on => {
     return next(e)
   })
 
+  // The hard stop. Runs for subagents too, so a fan-out stops as well. The
+  // override lasts until every window is back under STOP_AT (a reset).
+  on('tool.call', async ($, e, next) => {
+    const hit = limitsHit((await $.session.usage()).rateLimits)
+    if (!hit.length) {
+      if (await read($, stopOverride)) await update($, stopOverride, () => false)
+      return next(e)
+    }
+    if (ALLOWED_WHEN_STOPPED.test(e.tool) || (await read($, stopOverride))) return next(e)
+    const msg = stopMessage(hit)
+    const key = hit.map(r => `${r.kind}:${r.resetsAt ?? ''}`).join('|')
+    if ((await read($, stopNoticed)) !== key) {
+      await update($, stopNoticed, () => key)
+      $.ui.toast(`Stopped at ${STOP_AT}% of your Claude usage limit. Claude will ask what to do next.`)
+    }
+    return { deny: msg }
+  })
+
+  on('prompt.submit', async ($, e, next) => {
+    if (RESUME_PHRASE.test(String(e.text ?? ''))) await update($, stopOverride, () => true)
+    return next(e)
+  })
+
   on('command.run', { command: 'usage-band' }, async ($, e) => {
     const [verb, arg] = String(e.args ?? '').trim().split(/\s+/)
+    if (verb === 'resume') {
+      await update($, stopOverride, () => true)
+      return { text: `Usage band: carrying on past the ${STOP_AT}% stop in this session until the limit resets.` }
+    }
     if (verb === 'link') {
       const code = String(arg ?? '').trim().toLowerCase()
       if (!CODE_RE.test(code)) {
@@ -420,6 +481,10 @@ export const register: Register = on => {
       wk !== undefined ? `week ${Math.round(wk)}%` : null,
     ].filter(Boolean)
     if (bits.length) parts.push(sep('s2'), <Text key="rl" dimColor>{bits.join(' · ')}</Text>)
+    if (limitsHit(usage.rateLimits).length) {
+      const over = await read($, stopOverride)
+      parts.push(sep('s5'), <Text key="stop" color="error">{over ? `past ${STOP_AT}%: resumed` : `STOPPED at ${STOP_AT}%`}</Text>)
+    }
 
     // The widget's figures when fresh (its fetchedAt is wall-clock epoch ms, as
     // $.clock.now() is), else the band's own.
