@@ -34,6 +34,13 @@ session, type `/usage-band link <code>`.
 
 Type `/usage-band` to see where each figure came from.
 
+**Let Claude watch the limits**: the band includes a `usage-limits` skill. Tell
+Claude something like "check the usage monitor and keep working until 95%, then
+stop". It reads the 5-hour and weekly figures from the widget (on your computer
+from its `store.json`, in a cloud session through the relay with your link
+code), checks before each batch of work, and stops on its own when either limit
+reaches the share you named. Needs Claude Usage Monitor 1.8.16 or later.
+
 ## Install
 
 The easiest way: in the Claude Usage Monitor's menu, tick
